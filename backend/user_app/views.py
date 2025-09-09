@@ -1,111 +1,91 @@
-from rest_framework import generics, status
+from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.authtoken.models import Token
-from django.contrib.auth import login, logout
-from rest_framework.permissions import IsAuthenticated
-
+from django.contrib.auth import authenticate
+from .models import CustomUser, UserProfile, ServiceProviderProfile, DeliveryExecutiveProfile, Address, Service
 from .serializers import (
-    UserRegistrationSerializer, 
-    ProviderRegistrationSerializer, 
-    DeliveryExecutiveRegistrationSerializer, 
+    UserRegistrationSerializer,
+    ProviderRegistrationSerializer,
+    DeliveryExecutiveRegistrationSerializer,
     LoginSerializer,
     UserProfileSerializer,
-    AddressSerializer,
-    ServiceSerializer
+    ServiceSerializer,
+    AddressSerializer
 )
-from .models import UserProfile, Address, Service
 
-# --- Registration Views ---
 
-class UserRegistrationView(generics.CreateAPIView):
-    """
-    API view for a new user to register.
-    """
-    serializer_class = UserRegistrationSerializer
+class UserRegistrationView(APIView):
+    permission_classes = [AllowAny]
 
-class ProviderRegistrationView(generics.CreateAPIView):
-    """
-    API view for a new service provider to register.
-    """
-    serializer_class = ProviderRegistrationSerializer
+    def post(self, request, *args, **kwargs):
+        serializer = UserRegistrationSerializer(data=request.data)
+        if serializer.is_valid():
+            user = serializer.save()
+            return Response({"message": "User registered successfully."}, status=status.HTTP_201_CREATED)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
-class DeliveryExecutiveRegistrationView(generics.CreateAPIView):
-    """
-    API view for a new delivery executive to register.
-    """
-    serializer_class = DeliveryExecutiveRegistrationSerializer
+class ProviderRegistrationView(APIView):
+    permission_classes = [AllowAny]
 
-# --- Authentication Views ---
+    def post(self, request, *args, **kwargs):
+        serializer = ProviderRegistrationSerializer(data=request.data)
+        if serializer.is_valid():
+            user = serializer.save()
+            return Response({"message": "Service Provider registered successfully. Awaiting approval."}, status=status.HTTP_201_CREATED)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+class DeliveryExecutiveRegistrationView(APIView):
+    permission_classes = [AllowAny]
+
+    def post(self, request, *args, **kwargs):
+        serializer = DeliveryExecutiveRegistrationSerializer(data=request.data)
+        if serializer.is_valid():
+            user = serializer.save()
+            return Response({"message": "Delivery Executive registered successfully. Awaiting approval."}, status=status.HTTP_201_CREATED)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 class LoginView(APIView):
-    """
-    API view for a common login.
-    Uses Django's built-in authentication system.
-    Returns an auth token on successful login.
-    """
+    permission_classes = [AllowAny]
+
     def post(self, request, *args, **kwargs):
         serializer = LoginSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        user = serializer.validated_data
-        login(request, user)
-        token, created = Token.objects.get_or_create(user=user)
-        return Response({'token': token.key, 'role': user.role}, status=status.HTTP_200_OK)
+        if serializer.is_valid():
+            email = serializer.validated_data['email']
+            password = serializer.validated_data['password']
+            user = authenticate(request, email=email, password=password)
+            if user is not None:
+                token, created = Token.objects.get_or_create(user=user)
+                return Response({
+                    "token": token.key,
+                    "role": user.role
+                })
+            return Response({"detail": "Invalid credentials"}, status=status.HTTP_401_UNAUTHORIZED)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
-class LogoutView(APIView):
-    """
-    API view for logging out a user.
-    """
-    def post(self, request):
-        logout(request)
-        return Response({'message': 'Logged out successfully'}, status=status.HTTP_200_OK)
-
-# --- Profile and Address Management Views ---
-
-class UserProfileView(generics.RetrieveUpdateAPIView):
-    """
-    API view to retrieve and update the user's profile.
-    Only the authenticated user can access their own profile.
-    """
-    serializer_class = UserProfileSerializer
+class UserProfileView(APIView):
     permission_classes = [IsAuthenticated]
 
-    def get_object(self):
-        # Retrieves the UserProfile for the currently authenticated user.
-        return self.request.user.user_profile
+    def get(self, request, *args, **kwargs):
+        user_profile_data = UserProfileSerializer(request.user.user_profile).data
+        return Response(user_profile_data, status=status.HTTP_200_OK)
 
-class AddressListCreateView(generics.ListCreateAPIView):
-    """
-    API view to list and create user addresses.
-    """
-    serializer_class = AddressSerializer
+class ServiceListView(APIView):
     permission_classes = [IsAuthenticated]
 
-    def get_queryset(self):
-        # Returns all addresses for the currently authenticated user.
-        return self.request.user.user_profile.addresses.all()
+    def get(self, request, *args, **kwargs):
+        services = Service.objects.all()
+        serializer = ServiceSerializer(services, many=True)
+        return Response(serializer.data, status=status.HTTP_200_OK)
 
-    def perform_create(self, serializer):
-        # Associates the new address with the current user's profile.
-        serializer.save(user_profile=self.request.user.user_profile)
-
-class AddressDetailView(generics.RetrieveUpdateDestroyAPIView):
-    """
-    API view to retrieve, update, or delete a specific address.
-    """
-    serializer_class = AddressSerializer
+class AddAddressView(APIView):
     permission_classes = [IsAuthenticated]
 
-    def get_queryset(self):
-        # Ensures a user can only interact with their own addresses.
-        return self.request.user.user_profile.addresses.all()
-
-# --- Service Exploration Views ---
-
-class ServiceListView(generics.ListAPIView):
-    """
-    API view to list all available services.
-    Users can browse and search for services.
-    """
-    serializer_class = ServiceSerializer
-    queryset = Service.objects.all()
+    def post(self, request, *args, **kwargs):
+        user_profile = request.user.user_profile
+        serializer = AddressSerializer(data=request.data)
+        if serializer.is_valid():
+            serializer.save(user=user_profile)
+            return Response({"message": "Address added successfully."}, status=status.HTTP_201_CREATED)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
